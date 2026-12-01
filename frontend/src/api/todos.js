@@ -19,3 +19,8 @@ export function createTodo(data) {
 export function updateTodo(id, data) {
     return client.patch(`/todos/${id}`, data)
 }
+
+// 状态：完成率
+export function getStats() {
+    return client.get('/todos/stats')
+}

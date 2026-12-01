@@ -2,7 +2,20 @@
 
   <!-- 表格上方（工具栏 div 外面） -->
   <TodoForm v-model:visible="showForm" :todo="editing" @saved="onSaved" />
+  <el-alert
+    v-if="loadError"
+    type="error"
+    :closable="false"
+    show-icon
+    style="margin-bottom: 12px"
+  >
+    <template #title>
+      {{ loadError }}
+      <el-button link type="primary" @click="load">重试</el-button>
+    </template>
+  </el-alert>
   <div style="padding: 24px">
+    <StatsCard ref="statsRef" />
     <div class="toolbar">
       <h2>任务列表</h2>
       <el-input
@@ -11,6 +24,7 @@
         clearable
         style="width: 220px; height: 30px; margin-left: 30px"
         @input="handleKeywordInput"
+        @clear="handleKeywordInput"
       />
       <el-select
           v-model="done"
@@ -73,10 +87,13 @@ import { useAuthStore } from '../stores/auth'
 import { listTodos, deleteTodo} from "../api/todos.js";
 import TodoForm from "../components/TodoForm.vue";
 import StatusTag from "../components/StatusTag.vue";
+import StatsCard from '../components/StatsCard.vue'
 
+const statsRef = ref(null)
 const showForm = ref(false)
 const list = ref([])
 const loading = ref(false)
+const loadError = ref('')
 const page = ref(1)   // 当前页
 const size = ref(10)   // 每页条数
 const total = ref(0)   // 总条数
@@ -84,8 +101,13 @@ const total = ref(0)   // 总条数
 const done = ref('')   // '' = 全部；true = 已完成；false = 未完成
 const keyword = ref('')
 
+// 竞态：快速翻页时旧响应会覆盖新结果
+let seq = 0                       // 模块级序号
+
 async function load() {
+  const mySeq = ++seq
   loading.value = true
+  loadError.value = ''         // 重试前先清
   try{
     // 参数在函数里现算
     const params = { page: page.value, size: size.value }
@@ -94,10 +116,13 @@ async function load() {
     if (kw) params.keyword = kw
 
     const { data } = await listTodos(params)
+    if (mySeq !== seq) return     // 已经有更新的请求了，丢弃这次结果
     list.value = data.items
     total.value = data.total
-  }finally {
-    loading.value = false
+  }catch (err) {
+     if (mySeq === seq) loadError.value = err.response?.data?.message || '加载失败，请检查网络或后端服务'
+   }finally {
+    if (mySeq === seq) loading.value = false
   }
 }
 
@@ -114,7 +139,12 @@ async function handleDelete(row){
     try {
     await deleteTodo(row.id)
     ElMessage.success('已删除')
-    load()
+
+    if (list.value.length === 1 && page.value > 1) {
+      page.value -= 1          // 删完这页空了，退一页
+    }
+    await load()
+      statsRef.value?.reload()
   } catch (err) {
     ElMessage.error(err.response?.data?.message || '删除失败')
   }
@@ -158,10 +188,12 @@ function openEdit (row) {
   showForm.value = true
 }
 
-function onSaved() {
+async function onSaved() {
   page.value = 1        // 新建/编辑后回到第 1 页
-  load()
+  await load()
+  statsRef.value?.reload()
 }
+
 
 </script>
 
